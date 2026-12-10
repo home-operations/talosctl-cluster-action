@@ -12,7 +12,7 @@ min_version = "2026.11.1"
 # testing on a newer major would let a feature the runner lacks pass CI and fail in
 # the field. Bump the minor freely; bump the major only when GitHub ships a runtime
 # to match, and change `using:` in the same commit.
-node = "24.23.0"
+node = "24.24.0"
 npm = "12.2.3"
 lefthook = "2.3.1"
 "github:oxc-project/oxc" = { version = "0.81.0", version_prefix = "oxfmt_v", matching_regex = "^oxfmt-", rename_exe = "oxfmt" }
