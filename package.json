@@ -22,7 +22,7 @@
     "@rollup/plugin-commonjs": "^29.1.2",
     "@rollup/plugin-json": "^6.2.0",
     "@rollup/plugin-node-resolve": "^16.1.0",
-    "oxlint": "^1.97.0",
+    "oxlint": "^1.98.0",
     "rollup": "^4.71.0"
   },
   "engines": {
