@@ -23,7 +23,7 @@
     "@rollup/plugin-json": "^6.2.0",
     "@rollup/plugin-node-resolve": "^16.1.0",
     "oxlint": "^1.99.0",
-    "rollup": "^5.2.0"
+    "rollup": "^5.2.1"
   },
   "engines": {
     "node": ">=24.24.0"
