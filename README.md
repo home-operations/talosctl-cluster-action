@@ -134,10 +134,11 @@ That is not a choice. The QEMU provisioner's _first_ preflight check is
 > error: please run as root user (CNI, qemu hvf requirement), we recommend running with `sudo -E`
 
 Root is what lets it run the CNI plugins that build the bridge and tap devices, and
-write the iptables NAT rules. `-E` matters too: `sudo` resets `HOME`, and cluster state
-lives at `$HOME/.talos/clusters`. If the runner is already root, the action skips
-`sudo` entirely. The **docker provider never uses sudo**: its provisioner has no root
-check at all, it just needs a reachable daemon.
+write the iptables NAT rules. `sudo` also resets `HOME`, and cluster state lives at
+`$HOME/.talos/clusters`. Ubuntu 26.04 uses sudo-rs, which ignores `-E`, so the action
+also sets `HOME` itself. If the runner is already root, the action skips `sudo` entirely.
+The **docker provider never uses sudo**: its provisioner has no root check at all, it just
+needs a reachable daemon.
 
 ### Caching boot assets
 
@@ -192,7 +193,7 @@ Provider-specific, and an error if it does not match `spec.provider`:
 | Field                                   | Becomes                                                    |
 | --------------------------------------- | ---------------------------------------------------------- |
 | `spec.qemu.talos-version`               | `--talos-version`, and the version in every Factory URL    |
-| `spec.qemu.disks`                       | `--disk` + `--extra-disks*` (see Disks)                    |
+| `spec.qemu.disks`                       | `--disk`, `--disk-driver`, `--extra-disks*` (see Disks)    |
 | `spec.qemu.schematic` / `.schematic-id` | the schematic in the boot media and install-image URLs     |
 | `spec.qemu.image-factory.url`           | the base of every Factory URL the action builds            |
 | `spec.qemu.image-factory.auth`          | an authenticated pre-download into talosctl's asset cache  |
@@ -208,7 +209,7 @@ always runs exactly one, so setting anything else there is rejected rather than
 silently ignored.
 
 On qemu, use a /24 or larger network. `talosctl` 1.15 reserves the 100th to the 149th
-address for extra DHCP records and stops if the network is too small for them.
+address for extra DHCP records, so the action rejects a network that is too small for them.
 
 `spec` is optional: a document with only `metadata.name` boots a qemu cluster on every
 talosctl default.
@@ -239,6 +240,7 @@ makes your cluster different:
 | discovery service off                                           | Nothing local needs the public discovery service.           |
 | etcd `unsafe-no-fsync`                                          | Durability for I/O, on a cluster about to be deleted.       |
 | `KubeAuditPolicyConfig` rules: `None`                           | Talos logs every request to disk by default.                |
+| containerd `sync_fs = false` (Talos 1.15+)                      | Talos syncs every unpacked image layer to disk by default.  |
 
 `mitigations=off` does not cover page-table isolation, and nothing can make it. Talos
 bakes `pti=on` into every image, and since Linux 6.17 an explicit `pti=on` outranks
@@ -250,7 +252,7 @@ Every run logs exactly what it applied; nothing here happens silently.
 
 `profile: none` applies none of it. Under the **docker provider** the kernel args are
 skipped, because they ride in an Image Factory schematic and docker boots a prebuilt
-image instead; the kubelet, etcd, and audit settings still apply.
+image instead; the kubelet, etcd, containerd, and audit settings still apply.
 
 **Overriding one setting** does not mean giving up the rest. The profile's settings
 are ordinary config patches emitted _before_ yours, and talosctl applies patches in
@@ -282,6 +284,10 @@ patching the same document kind. Patching `.machine.kubelet` or
 all: the qemu provider turns it off at generation time, and the docker provider
 deletes the generated `DiscoveryServiceConfig` document; wanting it back on means
 adding that document via config-patches.
+
+The containerd setting is a `CRICustomizationConfig` document named `00-ephemeral-profile`.
+Talos merges these documents in order of name, so a document of your own wins on the keys
+that it sets. To turn the sync back on, set `sync_fs = true` in one.
 
 **The install image** is pinned by the action itself, not by the profile: it always
 passes `--install-image` pointing at the Factory installer for the schematic in play
@@ -325,14 +331,19 @@ semantics.
 spec:
   qemu:
     disks:
-      - virtio:10GiB # every node
+      - nvme:10GiB # every node
       - virtio:20GiB # workers only
 ```
 
 Two constraints come from the dev subcommand's count-based disk flags, and violating
-either is a validation error rather than a silent reshaping: the **first disk must be
-virtio** (and carries no `tag=`/`serial=`), and the **extra disks must all be the same
-size**. Extras keep per-disk drivers, tags, and serials.
+either is a validation error rather than a silent reshaping: the **first disk carries no
+`tag=`/`serial=`**, and the **extra disks must all be the same size**. Extras keep per-disk
+drivers, tags, and serials.
+
+The first disk can use any driver except `virtiofs`. A driver other than `virtio` needs
+`talosctl` 1.14.1 or newer. `talosctl` sets the install disk from the driver, for example
+`/dev/nvme0n1` for `nvme`. The `ide`, `ahci`, `scsi`, `megaraid`, and `usb` drivers all use
+`/dev/sda`, so do not mix them with each other: the kernel can swap the names.
 
 Disks are always **sparse**: the dev subcommand defaults to preallocating them, which
 turns a spec's nominal sizes into real bytes and fills a CI runner's disk before the

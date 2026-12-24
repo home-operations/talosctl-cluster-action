@@ -47,6 +47,20 @@ describe("profile", () => {
     assert.match(cluster, /"maxParallelImagePulls":3/);
   });
 
+  it("turns off containerd's layer sync only where Talos turns it on", () => {
+    const customizations = (options) =>
+      profilePatches("ephemeral", "qemu", options)
+        .cluster.map((entry) => entry.patch)
+        .filter((patch) => patch.kind === "CRICustomizationConfig");
+
+    assert.deepEqual(customizations({ layerSync: false }), []);
+
+    const [patch] = customizations({ layerSync: true });
+    assert.match(patch.content, /sync_fs = false/);
+    // Talos reserves "customization" for the legacy machine file, and merges by name.
+    assert.ok(patch.name < "customization");
+  });
+
   // Both are valid in a worker's cluster/machine section as well as a control plane's,
   // so they ride the all-node patch rather than being split per role.
   it("turns off time sync on every node", () => {
@@ -114,7 +128,13 @@ describe("profile", () => {
     assert.match(lines.join("\n"), /etcd/);
     assert.match(lines.join("\n"), /time sync/);
     assert.match(lines.join("\n"), /discovery/);
-    assert.equal(lines.length, 7);
+    assert.match(lines.join("\n"), /layer sync/);
+    assert.equal(lines.length, 8);
+  });
+
+  it("does not name settings it left out", () => {
+    const lines = describeProfile("ephemeral", { provider: "docker", layerSync: false });
+    assert.doesNotMatch(lines.join("\n"), /kernel args|layer sync/);
   });
 });
 

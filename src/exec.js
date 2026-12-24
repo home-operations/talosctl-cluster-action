@@ -1,3 +1,4 @@
+import os from "node:os";
 import { getExecOutput } from "@actions/exec";
 
 /**
@@ -18,3 +19,15 @@ export async function tryExec(command, args) {
     stderr: "",
   }));
 }
+
+/**
+ * The same command as root, with this user's HOME.
+ *
+ * talosctl keeps cluster state and its boot asset cache under HOME. sudo-rs, the
+ * default sudo on Ubuntu 26.04, ignores -E, so HOME is set explicitly. -E still
+ * carries the rest of the environment, such as proxy settings, where sudo honours it.
+ */
+export const asRoot = (command, args) => [
+  "sudo",
+  ["-E", "env", `HOME=${os.homedir()}`, command, ...args],
+];

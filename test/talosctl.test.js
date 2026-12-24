@@ -2,11 +2,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  assertNetworkFits,
+  assertPrimaryDiskDriver,
   dockerConfigVersion,
   generatesEtcdMember,
   isShim,
   parseVersionOutput,
   resolveTalosctl,
+  syncsImageLayers,
 } from "../src/talosctl.js";
 
 describe("resolveTalosctl", () => {
@@ -78,6 +81,15 @@ describe("dockerConfigVersion", () => {
   });
 });
 
+describe("syncsImageLayers", () => {
+  it("is true from Talos 1.15", () => {
+    assert.equal(syncsImageLayers("v1.15.0"), true);
+    assert.equal(syncsImageLayers(undefined), true);
+    assert.equal(syncsImageLayers("v1.14.9"), false);
+    assert.equal(syncsImageLayers("v1.14.custom"), false);
+  });
+});
+
 describe("generatesEtcdMember", () => {
   it("needs both talosctl and the target to be 1.15 or newer", () => {
     for (const [client, target, expected] of [
@@ -97,5 +109,42 @@ describe("generatesEtcdMember", () => {
     assert.equal(generatesEtcdMember(undefined, undefined), true);
     assert.equal(generatesEtcdMember("devel", "v1.15.0"), true);
     assert.equal(generatesEtcdMember(undefined, "v1.14.9"), false);
+  });
+});
+
+// The accepted and rejected ranges match what talosctl v1.15.0 does with each.
+describe("assertNetworkFits", () => {
+  it("rejects a network without room for the reserved addresses", () => {
+    for (const cidr of ["10.99.0.0/25", "10.99.0.0/26", "10.99.0.200/24"]) {
+      assert.throws(
+        () => assertNetworkFits(cidr, "v1.15.0"),
+        /spec\.network\.cidr .* too small/,
+        cidr,
+      );
+    }
+  });
+
+  it("accepts a network with room for them", () => {
+    for (const cidr of [undefined, "10.99.0.0/24", "10.99.0.250/23", "10.0.0.0/8"]) {
+      assert.doesNotThrow(() => assertNetworkFits(cidr, "v1.15.0"), cidr);
+    }
+  });
+
+  it("leaves older and unreadable talosctl versions alone", () => {
+    assert.doesNotThrow(() => assertNetworkFits("10.99.0.0/26", "v1.14.9"));
+    assert.doesNotThrow(() => assertNetworkFits("10.99.0.0/26", undefined));
+  });
+});
+
+describe("assertPrimaryDiskDriver", () => {
+  it("needs talosctl v1.14.1 for a driver other than virtio", () => {
+    assert.throws(() => assertPrimaryDiskDriver(["nvme:10GiB"], "v1.14.0"), /v1\.14\.1 or newer/);
+    assert.doesNotThrow(() => assertPrimaryDiskDriver(["nvme:10GiB"], "v1.14.1"));
+    assert.doesNotThrow(() => assertPrimaryDiskDriver(["nvme:10GiB"], "v1.15.0"));
+  });
+
+  it("accepts virtio and an omitted list on any version", () => {
+    assert.doesNotThrow(() => assertPrimaryDiskDriver(["virtio:10GiB", "nvme:8GiB"], "v1.14.0"));
+    assert.doesNotThrow(() => assertPrimaryDiskDriver(undefined, "v1.14.0"));
   });
 });

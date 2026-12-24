@@ -28,7 +28,7 @@ spec:
 
     # The first disk goes to every node; the second is attached to workers only.
     disks:
-      - virtio:10GiB
+      - nvme:10GiB
       - virtio:8GiB
 
     # Only what the profile does not already cover. Its kernel args are merged into

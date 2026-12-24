@@ -43,11 +43,11 @@ const UNIT_MB = {
 /**
  * Map spec.qemu.disks onto `cluster create dev`'s count-based disk flags.
  *
- * The dev subcommand kept the legacy disk interface: one virtio primary sized in
+ * The dev subcommand kept the legacy disk interface: one primary disk sized in
  * MB, plus N worker-only extra disks that share a single size but carry per-disk
  * drivers, tags, and serials. The list syntax stays expressible with two
  * constraints, both rejected here with the reason rather than silently mangled:
- * the primary must be virtio, and every extra disk must be the same size.
+ * the primary takes no tag or serial, and every extra disk must be the same size.
  */
 export function translateDisks(disks) {
   const parse = (entry, position) => {
@@ -64,10 +64,10 @@ export function translateDisks(disks) {
 
   const [primary, ...extras] = disks.map(parse);
 
-  if (primary.driver !== "virtio") {
+  if (primary.driver === "virtiofs") {
     throw new Error(
-      `spec.qemu.disks[0]: the primary disk must be virtio; '${primary.driver}' is only ` +
-        "available for the extra worker disks",
+      "spec.qemu.disks[0]: virtiofs shares a directory, so Talos cannot install to it; it is " +
+        "only available for the extra worker disks",
     );
   }
   if (primary.tag || primary.serial) {
@@ -84,6 +84,7 @@ export function translateDisks(disks) {
 
   return {
     disk: primary.mb,
+    driver: primary.driver,
     extraDisks: extras.length,
     extraDisksSize: extras[0]?.mb,
     drivers: extras.map((disk) => disk.driver),
@@ -128,6 +129,8 @@ export function buildArgs(cluster, ctx = {}) {
     if (qemu.disks?.length) {
       const disks = translateDisks(qemu.disks);
       push("--disk", disks.disk);
+      // Only when it differs from the default: talosctl v1.14.0 lacks the flag.
+      if (disks.driver !== "virtio") push("--disk-driver", disks.driver);
       if (disks.extraDisks > 0) {
         push("--extra-disks", disks.extraDisks);
         push("--extra-disks-size", disks.extraDisksSize);
