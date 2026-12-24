@@ -132,3 +132,26 @@ export function assertSupportedTargetVersion(talosVersion, source = "spec.qemu.t
     );
   }
 }
+
+// ParseContractFromVersion in contract.go: major.minor only, so v1.14.custom is 1.14.
+const CONTRACT_RE = /^v?\d+\.\d+(?=$|\.)/;
+
+/**
+ * Mirrors create_docker.go: only the text after the image's last ":" counts, so a
+ * digest-pinned image generates configs for talosctl's own version, not the tag's.
+ */
+export function dockerConfigVersion(image, clientVersion) {
+  const tag = (image ?? "").split(":").at(-1);
+
+  return CONTRACT_RE.test(tag) ? tag : clientVersion;
+}
+
+/**
+ * Whether talosctl generates EtcdMemberConfig rather than .cluster.etcd. A 1.14 binary
+ * does not know the document even when it targets a 1.15 node.
+ */
+export function generatesEtcdMember(clientVersion, configVersion) {
+  return [clientVersion, configVersion].every((version) =>
+    meetsMinimum(CONTRACT_RE.exec(version ?? "")?.[0], "1.15"),
+  );
+}

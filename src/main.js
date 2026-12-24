@@ -23,7 +23,13 @@ import {
 } from "./patches.js";
 import { registerSchematic, schematicDocument, toYaml, withKernelArgs } from "./schematic.js";
 import { waitForMaintenanceNodes } from "./maintenance.js";
-import { assertSupportedTargetVersion, assertUsableVersion, resolveTalosctl } from "./talosctl.js";
+import {
+  assertSupportedTargetVersion,
+  assertUsableVersion,
+  dockerConfigVersion,
+  generatesEtcdMember,
+  resolveTalosctl,
+} from "./talosctl.js";
 import { assertDocker, assertKvm, assertNetworkAvailable, assertStateWritable } from "./host.js";
 import { describeProfile, profileKernelArgs, profilePatches, DEFAULT_PROFILE } from "./profile.js";
 
@@ -112,10 +118,15 @@ export async function run() {
 
   const vars = substitutions({ schematicId, cluster, talosVersion, gateway: addresses.gateway });
 
+  const configVersion = isQemu
+    ? talosVersion
+    : dockerConfigVersion(cluster.spec?.docker?.image, clientVersion);
+  const etcdMember = generatesEtcdMember(clientVersion, configVersion);
+
   // Profile first: talosctl applies patches in order with a deep merge, so the
   // caller's patches override the profile key by key and leave the rest standing.
   const patches = concatPatches(
-    resolveProfilePatches(profilePatches(profile, provider), { vars }),
+    resolveProfilePatches(profilePatches(profile, provider, { etcdMember }), { vars }),
     resolvePatches(cluster, { baseDir, vars }),
   );
 

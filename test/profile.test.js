@@ -88,6 +88,18 @@ describe("profile", () => {
     assert.deepEqual(patches.workers, []);
   });
 
+  it("writes the etcd setting in the form talosctl generates", () => {
+    const etcd = (options) => profilePatches("ephemeral", "qemu", options).controlplanes[0].patch;
+    const extraArgs = { "unsafe-no-fsync": "true" };
+
+    assert.deepEqual(etcd({ etcdMember: false }), { cluster: { etcd: { extraArgs } } });
+    assert.deepEqual(etcd({ etcdMember: true }), {
+      apiVersion: "v1alpha1",
+      kind: "EtcdMemberConfig",
+      extraArgs,
+    });
+  });
+
   // The install image pin is not a profile patch: the action passes
   // --install-image itself, the way `cluster create qemu` pins it internally.
   it("never patches the install image", () => {

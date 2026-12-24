@@ -45,6 +45,8 @@ spec:
     controlplanes:
       # The profile turns etcd fsync off, which suits a cluster that is thrown away.
       # A test that cares about durability turns it back on like this.
+      # With Talos and talosctl 1.15+ this conflicts with the generated
+      # EtcdMemberConfig; patch that document instead.
       - cluster:
           etcd:
             extraArgs:
