@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/home-operations/talosctl-cluster-action/compare/v0.2.4...v0.2.5) (2026-12-24)
+
+
+### Miscellaneous Chores
+
+* **mise:** update tool github:oxc-project/oxc (0.83.0 → 0.84.0) ([#237](https://github.com/home-operations/talosctl-cluster-action/issues/237)) ([21ec801](https://github.com/home-operations/talosctl-cluster-action/commit/21ec8015111e8ed6c218f2f86a32237609d26692))
+
 ## [0.2.4](https://github.com/home-operations/talosctl-cluster-action/compare/v0.2.3...v0.2.4) (2026-12-24)
 
 
