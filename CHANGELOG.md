@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.4](https://github.com/home-operations/talosctl-cluster-action/compare/v0.2.3...v0.2.4) (2026-12-24)
+
+
+### Features
+
+* support more first-disk drivers and fix the boot asset cache ([#235](https://github.com/home-operations/talosctl-cluster-action/issues/235)) ([a509f4a](https://github.com/home-operations/talosctl-cluster-action/commit/a509f4a8e626069a57e1b977c688f8c602d13a29))
+
 ## [0.2.3](https://github.com/home-operations/talosctl-cluster-action/compare/v0.2.2...v0.2.3) (2026-12-24)
 
 
