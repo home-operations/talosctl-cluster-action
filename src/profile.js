@@ -131,6 +131,19 @@ const AUDIT_POLICY = {
   },
 };
 
+// Talos 1.15 syncs every unpacked image layer to disk, so that a power loss cannot leave
+// a broken image behind. Nothing here outlives its host. Talos merges customizations in
+// order of name, so the 00- prefix lets any CRICustomizationConfig from a spec win.
+const LAYER_SYNC = {
+  name: "containerd image layer sync disabled",
+  patch: {
+    apiVersion: "v1alpha1",
+    kind: "CRICustomizationConfig",
+    name: "00-ephemeral-profile",
+    content: '[plugins."io.containerd.service.v1.diff-service"]\n  sync_fs = false\n',
+  },
+};
+
 /** Kernel args the profile contributes to the schematic. */
 export function profileKernelArgs(profile, provider = DEFAULT_PROVIDER) {
   // Kernel args ride in an Image Factory schematic, which only the qemu provider
@@ -145,10 +158,14 @@ export function profileKernelArgs(profile, provider = DEFAULT_PROVIDER) {
  * it via --install-image), and neither is discovery on the qemu provider (turned
  * off at generation time via --with-cluster-discovery=false).
  */
-export function profilePatches(profile, provider = DEFAULT_PROVIDER, { etcdMember = true } = {}) {
+export function profilePatches(
+  profile,
+  provider = DEFAULT_PROVIDER,
+  { etcdMember = true, layerSync = true } = {},
+) {
   if (profile !== "ephemeral") return emptyPatches();
 
-  const cluster = [KUBELET_GC, IMAGE_PULLS, TIME_SYNC];
+  const cluster = [KUBELET_GC, IMAGE_PULLS, TIME_SYNC, ...(layerSync ? [LAYER_SYNC] : [])];
 
   return {
     cluster: provider === "docker" ? [...cluster, DISCOVERY_DELETE] : cluster,
@@ -158,10 +175,10 @@ export function profilePatches(profile, provider = DEFAULT_PROVIDER, { etcdMembe
 }
 
 /** One line per thing the profile did, so a run never applies anything unannounced. */
-export function describeProfile(profile, { provider = DEFAULT_PROVIDER } = {}) {
+export function describeProfile(profile, { provider = DEFAULT_PROVIDER, ...options } = {}) {
   if (profile !== "ephemeral") return [];
 
-  const { cluster, controlplanes, workers } = profilePatches(profile, provider);
+  const { cluster, controlplanes, workers } = profilePatches(profile, provider, options);
   const args = profileKernelArgs(profile, provider);
 
   return [

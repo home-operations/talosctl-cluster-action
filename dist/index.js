@@ -98515,7 +98515,7 @@ var properties = {
 				additionalProperties: false,
 				properties: {
 					cidr: {
-						description: "CIDR of the cluster network. Maps to --cidr on qemu and --subnet on docker, which set the same underlying option. Nodes are numbered upward from the second address; the first is the gateway.",
+						description: "CIDR of the cluster network. Maps to --cidr on qemu and --subnet on docker, which set the same underlying option. Nodes are numbered upward from the second address; the first is the gateway. On qemu, talosctl 1.15 and newer need a /24 or larger.",
 						type: "string",
 						pattern: "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$"
 					},
@@ -98565,7 +98565,7 @@ var properties = {
 						minLength: 1
 					},
 					disks: {
-						description: "Disks per node, as \"driver:size\" with optional \":tag=\" / \":serial=\" parameters. The first disk goes to every node, must be virtio, and carries no parameters; any after it are attached to workers only and must all share one size (per-disk drivers, tags, and serials are fine).",
+						description: "Disks per node, as \"driver:size\" with optional \":tag=\" / \":serial=\" parameters. The first disk goes to every node and carries no parameters; a driver other than virtio there needs talosctl 1.14.1 or newer, and virtiofs is not allowed. Any after it are attached to workers only and must all share one size (per-disk drivers, tags, and serials are fine).",
 						type: "array",
 						minItems: 1,
 						items: {
@@ -98710,11 +98710,11 @@ const UNIT_MB = {
 /**
  * Map spec.qemu.disks onto `cluster create dev`'s count-based disk flags.
  *
- * The dev subcommand kept the legacy disk interface: one virtio primary sized in
+ * The dev subcommand kept the legacy disk interface: one primary disk sized in
  * MB, plus N worker-only extra disks that share a single size but carry per-disk
  * drivers, tags, and serials. The list syntax stays expressible with two
  * constraints, both rejected here with the reason rather than silently mangled:
- * the primary must be virtio, and every extra disk must be the same size.
+ * the primary takes no tag or serial, and every extra disk must be the same size.
  */
 function translateDisks(disks) {
   const parse = (entry, position) => {
@@ -98731,10 +98731,10 @@ function translateDisks(disks) {
 
   const [primary, ...extras] = disks.map(parse);
 
-  if (primary.driver !== "virtio") {
+  if (primary.driver === "virtiofs") {
     throw new Error(
-      `spec.qemu.disks[0]: the primary disk must be virtio; '${primary.driver}' is only ` +
-        "available for the extra worker disks",
+      "spec.qemu.disks[0]: virtiofs shares a directory, so Talos cannot install to it; it is " +
+        "only available for the extra worker disks",
     );
   }
   if (primary.tag || primary.serial) {
@@ -98751,6 +98751,7 @@ function translateDisks(disks) {
 
   return {
     disk: primary.mb,
+    driver: primary.driver,
     extraDisks: extras.length,
     extraDisksSize: extras[0]?.mb,
     drivers: extras.map((disk) => disk.driver),
@@ -98795,6 +98796,8 @@ function buildArgs(cluster, ctx = {}) {
     if (qemu.disks?.length) {
       const disks = translateDisks(qemu.disks);
       push("--disk", disks.disk);
+      // Only when it differs from the default: talosctl v1.14.0 lacks the flag.
+      if (disks.driver !== "virtio") push("--disk-driver", disks.driver);
       if (disks.extraDisks > 0) {
         push("--extra-disks", disks.extraDisks);
         push("--extra-disks-size", disks.extraDisksSize);
@@ -99129,6 +99132,37 @@ function validateSocketPath(cluster, stateRoot) {
 }
 
 /**
+ * Run a command and report failure as a value rather than a rejection.
+ *
+ * `ignoreReturnCode` only covers a non-zero exit; @actions/exec rejects outright when
+ * the binary is missing, which is the case every caller here actually cares about
+ * (probing for `ip`, `docker`, or a version manager that may not be installed).
+ *
+ * That distinction is easy to lose: of the four call sites this replaces, two had
+ * dropped the catch and would have failed the whole run instead of falling back to
+ * the path they were written to take.
+ */
+async function tryExec(command, args) {
+  return getExecOutput(command, args, { ignoreReturnCode: true, silent: true }).catch(() => ({
+    exitCode: 127,
+    stdout: "",
+    stderr: "",
+  }));
+}
+
+/**
+ * The same command as root, with this user's HOME.
+ *
+ * talosctl keeps cluster state and its boot asset cache under HOME. sudo-rs, the
+ * default sudo on Ubuntu 26.04, ignores -E, so HOME is set explicitly. -E still
+ * carries the rest of the environment, such as proxy settings, where sudo honours it.
+ */
+const asRoot = (command, args) => [
+  "sudo",
+  ["-E", "env", `HOME=${os$1.homedir()}`, command, ...args],
+];
+
+/**
  * Variables a patch may reference. SCHEMATIC_ID is the reason this exists: pinning
  * machine.install.image to the Factory installer requires the schematic id, and
  * that id is only known after this action registers the schematic. A workflow
@@ -99286,25 +99320,6 @@ async function waitForMaintenanceNodes(
 }
 
 /**
- * Run a command and report failure as a value rather than a rejection.
- *
- * `ignoreReturnCode` only covers a non-zero exit; @actions/exec rejects outright when
- * the binary is missing, which is the case every caller here actually cares about
- * (probing for `ip`, `docker`, or a version manager that may not be installed).
- *
- * That distinction is easy to lose: of the four call sites this replaces, two had
- * dropped the catch and would have failed the whole run instead of falling back to
- * the path they were written to take.
- */
-async function tryExec(command, args) {
-  return getExecOutput(command, args, { ignoreReturnCode: true, silent: true }).catch(() => ({
-    exitCode: 127,
-    stdout: "",
-    stderr: "",
-  }));
-}
-
-/**
  * A version manager's shim rather than a real binary. A shim is an absolute path,
  * so it survives sudo's PATH reset, but it re-execs through the manager, which
  * needs environment that sudo strips.
@@ -99434,6 +99449,38 @@ function assertSupportedTargetVersion(talosVersion, source = "spec.qemu.talos-ve
   }
 }
 
+// `cluster create dev` reserves DHCP records at offsets 100 to 149 (cmd_dev.go and
+// makers/qemu.go), counted from the CIDR's address as written, not from its network.
+const LAST_RESERVED_OFFSET = 149;
+
+/** talosctl's own error for this names neither the CIDR nor the size it needs. */
+function assertNetworkFits(cidr, clientVersion) {
+  if (!cidr || !clientVersion || !meetsMinimum(clientVersion, "1.15.0")) return;
+
+  const [address, prefix] = cidr.split("/");
+  const size = 2 ** (32 - Number(prefix));
+  const offset = address.split(".").reduce((value, octet) => value * 256 + Number(octet), 0) % size;
+
+  if (offset + LAST_RESERVED_OFFSET < size) return;
+
+  throw new Error(
+    `spec.network.cidr ${cidr} is too small: talosctl ${clientVersion} reserves the 100th to ` +
+      `the 149th address after ${address}. Use a /24 or larger network, written from its first ` +
+      "address, such as 10.5.0.0/24.",
+  );
+}
+
+/** Only talosctl v1.14.1 and newer can give the first disk a driver other than virtio. */
+function assertPrimaryDiskDriver(disks, clientVersion) {
+  const driver = disks?.[0]?.split(":")[0] ?? "virtio";
+  if (driver === "virtio" || meetsMinimum(clientVersion, "1.14.1")) return;
+
+  throw new Error(
+    `spec.qemu.disks[0]: talosctl ${clientVersion} only supports virtio for the first disk. ` +
+      `Use talosctl v1.14.1 or newer for '${driver}'.`,
+  );
+}
+
 // ParseContractFromVersion in contract.go: major.minor only, so v1.14.custom is 1.14.
 const CONTRACT_RE = /^v?\d+\.\d+(?=$|\.)/;
 
@@ -99447,14 +99494,17 @@ function dockerConfigVersion(image, clientVersion) {
   return CONTRACT_RE.test(tag) ? tag : clientVersion;
 }
 
+const isTalos115 = (version) => meetsMinimum(CONTRACT_RE.exec(version ?? "")?.[0], "1.15");
+
+/** Whether containerd on nodes of this version syncs each unpacked image layer to disk. */
+const syncsImageLayers = (configVersion) => isTalos115(configVersion);
+
 /**
  * Whether talosctl generates EtcdMemberConfig rather than .cluster.etcd. A 1.14 binary
  * does not know the document even when it targets a 1.15 node.
  */
 function generatesEtcdMember(clientVersion, configVersion) {
-  return [clientVersion, configVersion].every((version) =>
-    meetsMinimum(CONTRACT_RE.exec(version ?? "")?.[0], "1.15"),
-  );
+  return [clientVersion, configVersion].every(isTalos115);
 }
 
 /**
@@ -99678,6 +99728,19 @@ const AUDIT_POLICY = {
   },
 };
 
+// Talos 1.15 syncs every unpacked image layer to disk, so that a power loss cannot leave
+// a broken image behind. Nothing here outlives its host. Talos merges customizations in
+// order of name, so the 00- prefix lets any CRICustomizationConfig from a spec win.
+const LAYER_SYNC = {
+  name: "containerd image layer sync disabled",
+  patch: {
+    apiVersion: "v1alpha1",
+    kind: "CRICustomizationConfig",
+    name: "00-ephemeral-profile",
+    content: '[plugins."io.containerd.service.v1.diff-service"]\n  sync_fs = false\n',
+  },
+};
+
 /** Kernel args the profile contributes to the schematic. */
 function profileKernelArgs(profile, provider = DEFAULT_PROVIDER) {
   // Kernel args ride in an Image Factory schematic, which only the qemu provider
@@ -99692,10 +99755,14 @@ function profileKernelArgs(profile, provider = DEFAULT_PROVIDER) {
  * it via --install-image), and neither is discovery on the qemu provider (turned
  * off at generation time via --with-cluster-discovery=false).
  */
-function profilePatches(profile, provider = DEFAULT_PROVIDER, { etcdMember = true } = {}) {
+function profilePatches(
+  profile,
+  provider = DEFAULT_PROVIDER,
+  { etcdMember = true, layerSync = true } = {},
+) {
   if (profile !== "ephemeral") return emptyPatches();
 
-  const cluster = [KUBELET_GC, IMAGE_PULLS, TIME_SYNC];
+  const cluster = [KUBELET_GC, IMAGE_PULLS, TIME_SYNC, ...(layerSync ? [LAYER_SYNC] : [])];
 
   return {
     cluster: provider === "docker" ? [...cluster, DISCOVERY_DELETE] : cluster,
@@ -99705,10 +99772,10 @@ function profilePatches(profile, provider = DEFAULT_PROVIDER, { etcdMember = tru
 }
 
 /** One line per thing the profile did, so a run never applies anything unannounced. */
-function describeProfile(profile, { provider = DEFAULT_PROVIDER } = {}) {
+function describeProfile(profile, { provider = DEFAULT_PROVIDER, ...options } = {}) {
   if (profile !== "ephemeral") return [];
 
-  const { cluster, controlplanes, workers } = profilePatches(profile, provider);
+  const { cluster, controlplanes, workers } = profilePatches(profile, provider, options);
   const args = profileKernelArgs(profile, provider);
 
   return [
@@ -99755,6 +99822,10 @@ async function run() {
   info(`Using talosctl at ${talosctl}`);
 
   const clientVersion = await assertUsableVersion(talosctl);
+  if (isQemu) {
+    assertNetworkFits(cluster.spec?.network?.cidr, clientVersion);
+    assertPrimaryDiskDriver(cluster.spec?.qemu?.disks, clientVersion);
+  }
 
   const profile = cluster.spec?.profile ?? DEFAULT_PROFILE;
   const qemu = cluster.spec?.qemu ?? {};
@@ -99806,16 +99877,19 @@ async function run() {
   const configVersion = isQemu
     ? talosVersion
     : dockerConfigVersion(cluster.spec?.docker?.image, clientVersion);
-  const etcdMember = generatesEtcdMember(clientVersion, configVersion);
+  const profileOptions = {
+    etcdMember: generatesEtcdMember(clientVersion, configVersion),
+    layerSync: syncsImageLayers(configVersion),
+  };
 
   // Profile first: talosctl applies patches in order with a deep merge, so the
   // caller's patches override the profile key by key and leave the rest standing.
   const patches = concatPatches(
-    resolveProfilePatches(profilePatches(profile, provider, { etcdMember }), { vars }),
+    resolveProfilePatches(profilePatches(profile, provider, profileOptions), { vars }),
     resolvePatches(cluster, { baseDir, vars }),
   );
 
-  for (const line of describeProfile(profile)) {
+  for (const line of describeProfile(profile, { provider, ...profileOptions })) {
     info(`profile ${profile}: ${line}`);
   }
 
@@ -99886,9 +99960,9 @@ async function run() {
   });
 
   // The QEMU provisioner's first preflight check is `os.Geteuid() != 0`, so root is
-  // not a nicety there, it is a hard gate. `-E` matters as much as the elevation:
-  // sudo resets HOME, and cluster state lives at $HOME/.talos/clusters. A runner
-  // already running as root needs neither.
+  // not a nicety there, it is a hard gate. Keeping HOME matters as much as the
+  // elevation: cluster state lives at $HOME/.talos/clusters. A runner already running
+  // as root needs neither.
   const elevate = isQemu && process.geteuid() !== 0;
 
   // Saved before create, not after: a run that fails partway still leaves nodes and a
@@ -99901,7 +99975,7 @@ async function run() {
   // The provisioner writes generated machine configs, which embed cluster PKI, into
   // the working directory, so it runs in configDir rather than the checkout.
   if (elevate) {
-    await exec("sudo", ["-E", talosctl, ...args], { cwd: configDir });
+    await exec(...asRoot(talosctl, args), { cwd: configDir });
     // Everything the provisioner wrote is owned by root; later steps are not. The
     // boot asset cache is included so the runner user, and any cache step, can
     // manage it after the run.

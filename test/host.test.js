@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { assertStateWritable, conflictingInterface } from "../src/host.js";
-import { tryExec } from "../src/exec.js";
+import { asRoot, tryExec } from "../src/exec.js";
 
 // Real `ip -o -4 addr show` output, including a live QEMU cluster bridge.
 const IP_OUTPUT = [
@@ -84,5 +84,15 @@ describe("tryExec", () => {
     const { exitCode, stdout } = await tryExec("sh", ["-c", "echo hello"]);
     assert.equal(exitCode, 0);
     assert.equal(stdout.trim(), "hello");
+  });
+});
+
+// sudo-rs ignores -E, which sent cluster state and the boot asset cache to /root.
+describe("asRoot", () => {
+  it("sets HOME explicitly rather than relying on -E", () => {
+    assert.deepEqual(asRoot("/usr/local/bin/talosctl", ["cluster", "destroy"]), [
+      "sudo",
+      ["-E", "env", `HOME=${os.homedir()}`, "/usr/local/bin/talosctl", "cluster", "destroy"],
+    ]);
   });
 });

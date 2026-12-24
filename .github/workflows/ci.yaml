@@ -148,6 +148,12 @@ jobs:
           config: examples/${{ matrix.example }}.yaml
           cache: ${{ matrix.cache || false }}
 
+      # A cache miss never fails the run, so if talosctl downloads into another user's
+      # home, the job stays green and nothing is ever cached.
+      - name: Verify the boot assets are in the cached directory
+        if: matrix.cache
+        run: ls -lh ~/.talos/cache/*.iso
+
       - name: Verify the cluster came up
         if: ${{ !matrix.maintenance }}
         env:

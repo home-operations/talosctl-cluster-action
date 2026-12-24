@@ -33,6 +33,7 @@ import require$$1$5 from 'node:dns';
 import require$$5$3 from 'string_decoder';
 import * as child from 'child_process';
 import { setTimeout as setTimeout$1 } from 'timers';
+import os$1 from 'node:os';
 
 // We use any as a valid input type
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -29429,6 +29430,18 @@ function getState(name) {
 }
 
 /**
+ * The same command as root, with this user's HOME.
+ *
+ * talosctl keeps cluster state and its boot asset cache under HOME. sudo-rs, the
+ * default sudo on Ubuntu 26.04, ignores -E, so HOME is set explicitly. -E still
+ * carries the rest of the environment, such as proxy settings, where sudo honours it.
+ */
+const asRoot = (command, args) => [
+  "sudo",
+  ["-E", "env", `HOME=${os$1.homedir()}`, command, ...args],
+];
+
+/**
  * Destroy the cluster in the post step.
  *
  * On an ephemeral GitHub-hosted runner this is close to free, since the machine is
@@ -29451,7 +29464,7 @@ async function cleanup() {
   // Mirrors how the cluster was created: QEMU state is root-owned, docker's is not.
   const destroy = ["cluster", "destroy", "--name", name, "--force"];
   const [command, args] =
-    getState("sudo") === "true" ? ["sudo", ["-E", talosctl, ...destroy]] : [talosctl, destroy];
+    getState("sudo") === "true" ? asRoot(talosctl, destroy) : [talosctl, destroy];
 
   const exitCode = await exec(command, args, { ignoreReturnCode: true });
 

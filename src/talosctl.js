@@ -133,6 +133,38 @@ export function assertSupportedTargetVersion(talosVersion, source = "spec.qemu.t
   }
 }
 
+// `cluster create dev` reserves DHCP records at offsets 100 to 149 (cmd_dev.go and
+// makers/qemu.go), counted from the CIDR's address as written, not from its network.
+const LAST_RESERVED_OFFSET = 149;
+
+/** talosctl's own error for this names neither the CIDR nor the size it needs. */
+export function assertNetworkFits(cidr, clientVersion) {
+  if (!cidr || !clientVersion || !meetsMinimum(clientVersion, "1.15.0")) return;
+
+  const [address, prefix] = cidr.split("/");
+  const size = 2 ** (32 - Number(prefix));
+  const offset = address.split(".").reduce((value, octet) => value * 256 + Number(octet), 0) % size;
+
+  if (offset + LAST_RESERVED_OFFSET < size) return;
+
+  throw new Error(
+    `spec.network.cidr ${cidr} is too small: talosctl ${clientVersion} reserves the 100th to ` +
+      `the 149th address after ${address}. Use a /24 or larger network, written from its first ` +
+      "address, such as 10.5.0.0/24.",
+  );
+}
+
+/** Only talosctl v1.14.1 and newer can give the first disk a driver other than virtio. */
+export function assertPrimaryDiskDriver(disks, clientVersion) {
+  const driver = disks?.[0]?.split(":")[0] ?? "virtio";
+  if (driver === "virtio" || meetsMinimum(clientVersion, "1.14.1")) return;
+
+  throw new Error(
+    `spec.qemu.disks[0]: talosctl ${clientVersion} only supports virtio for the first disk. ` +
+      `Use talosctl v1.14.1 or newer for '${driver}'.`,
+  );
+}
+
 // ParseContractFromVersion in contract.go: major.minor only, so v1.14.custom is 1.14.
 const CONTRACT_RE = /^v?\d+\.\d+(?=$|\.)/;
 
@@ -146,12 +178,15 @@ export function dockerConfigVersion(image, clientVersion) {
   return CONTRACT_RE.test(tag) ? tag : clientVersion;
 }
 
+const isTalos115 = (version) => meetsMinimum(CONTRACT_RE.exec(version ?? "")?.[0], "1.15");
+
+/** Whether containerd on nodes of this version syncs each unpacked image layer to disk. */
+export const syncsImageLayers = (configVersion) => isTalos115(configVersion);
+
 /**
  * Whether talosctl generates EtcdMemberConfig rather than .cluster.etcd. A 1.14 binary
  * does not know the document even when it targets a 1.15 node.
  */
 export function generatesEtcdMember(clientVersion, configVersion) {
-  return [clientVersion, configVersion].every((version) =>
-    meetsMinimum(CONTRACT_RE.exec(version ?? "")?.[0], "1.15"),
-  );
+  return [clientVersion, configVersion].every(isTalos115);
 }

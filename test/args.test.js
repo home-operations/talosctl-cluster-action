@@ -83,6 +83,14 @@ describe("buildArgs", () => {
     const args = buildArgs(cluster({ qemu: { disks: ["virtio:6GiB"] } }));
     assert.equal(valueOf(args, "--disk"), "6144");
     assert.ok(!args.includes("--extra-disks"));
+    assert.ok(!args.includes("--disk-driver"));
+  });
+
+  it("passes a primary disk driver other than the virtio default", () => {
+    const args = buildArgs(cluster({ qemu: { disks: ["nvme:10GiB", "virtio:8GiB"] } }));
+    assert.equal(valueOf(args, "--disk"), "10240");
+    assert.equal(valueOf(args, "--disk-driver"), "nvme");
+    assert.equal(valueOf(args, "--extra-disks-drivers"), "virtio");
   });
 
   it("repeats config-patch flags per role, using the dev role names", () => {
@@ -137,8 +145,8 @@ describe("buildArgs", () => {
 });
 
 describe("translateDisks", () => {
-  it("rejects a non-virtio primary disk with the reason", () => {
-    assert.throws(() => translateDisks(["nvme:10GiB"]), /primary disk must be virtio/);
+  it("rejects a virtiofs primary disk with the reason", () => {
+    assert.throws(() => translateDisks(["virtiofs:10GiB"]), /Talos cannot install to it/);
   });
 
   it("rejects mixed extra disk sizes with the reason", () => {

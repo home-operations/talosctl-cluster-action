@@ -13,6 +13,7 @@ import {
 } from "./cache.js";
 import { bootAsset, installerImage } from "./factory.js";
 import { loadCluster, validateSocketPath } from "./config.js";
+import { asRoot } from "./exec.js";
 import { buildArgs, hasMaintenancePreset, nodeAddresses, providerOf, withV } from "./args.js";
 import {
   concatPatches,
@@ -24,11 +25,14 @@ import {
 import { registerSchematic, schematicDocument, toYaml, withKernelArgs } from "./schematic.js";
 import { waitForMaintenanceNodes } from "./maintenance.js";
 import {
+  assertNetworkFits,
+  assertPrimaryDiskDriver,
   assertSupportedTargetVersion,
   assertUsableVersion,
   dockerConfigVersion,
   generatesEtcdMember,
   resolveTalosctl,
+  syncsImageLayers,
 } from "./talosctl.js";
 import { assertDocker, assertKvm, assertNetworkAvailable, assertStateWritable } from "./host.js";
 import { describeProfile, profileKernelArgs, profilePatches, DEFAULT_PROFILE } from "./profile.js";
@@ -70,6 +74,10 @@ export async function run() {
   core.info(`Using talosctl at ${talosctl}`);
 
   const clientVersion = await assertUsableVersion(talosctl);
+  if (isQemu) {
+    assertNetworkFits(cluster.spec?.network?.cidr, clientVersion);
+    assertPrimaryDiskDriver(cluster.spec?.qemu?.disks, clientVersion);
+  }
 
   const profile = cluster.spec?.profile ?? DEFAULT_PROFILE;
   const qemu = cluster.spec?.qemu ?? {};
@@ -121,16 +129,19 @@ export async function run() {
   const configVersion = isQemu
     ? talosVersion
     : dockerConfigVersion(cluster.spec?.docker?.image, clientVersion);
-  const etcdMember = generatesEtcdMember(clientVersion, configVersion);
+  const profileOptions = {
+    etcdMember: generatesEtcdMember(clientVersion, configVersion),
+    layerSync: syncsImageLayers(configVersion),
+  };
 
   // Profile first: talosctl applies patches in order with a deep merge, so the
   // caller's patches override the profile key by key and leave the rest standing.
   const patches = concatPatches(
-    resolveProfilePatches(profilePatches(profile, provider, { etcdMember }), { vars }),
+    resolveProfilePatches(profilePatches(profile, provider, profileOptions), { vars }),
     resolvePatches(cluster, { baseDir, vars }),
   );
 
-  for (const line of describeProfile(profile)) {
+  for (const line of describeProfile(profile, { provider, ...profileOptions })) {
     core.info(`profile ${profile}: ${line}`);
   }
 
@@ -201,9 +212,9 @@ export async function run() {
   });
 
   // The QEMU provisioner's first preflight check is `os.Geteuid() != 0`, so root is
-  // not a nicety there, it is a hard gate. `-E` matters as much as the elevation:
-  // sudo resets HOME, and cluster state lives at $HOME/.talos/clusters. A runner
-  // already running as root needs neither.
+  // not a nicety there, it is a hard gate. Keeping HOME matters as much as the
+  // elevation: cluster state lives at $HOME/.talos/clusters. A runner already running
+  // as root needs neither.
   const elevate = isQemu && process.geteuid() !== 0;
 
   // Saved before create, not after: a run that fails partway still leaves nodes and a
@@ -216,7 +227,7 @@ export async function run() {
   // The provisioner writes generated machine configs, which embed cluster PKI, into
   // the working directory, so it runs in configDir rather than the checkout.
   if (elevate) {
-    await exec("sudo", ["-E", talosctl, ...args], { cwd: configDir });
+    await exec(...asRoot(talosctl, args), { cwd: configDir });
     // Everything the provisioner wrote is owned by root; later steps are not. The
     // boot asset cache is included so the runner user, and any cache step, can
     // manage it after the run.

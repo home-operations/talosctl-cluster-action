@@ -1,6 +1,8 @@
 import * as core from "@actions/core";
 import { exec } from "@actions/exec";
 
+import { asRoot } from "./exec.js";
+
 /**
  * Destroy the cluster in the post step.
  *
@@ -24,7 +26,7 @@ export async function cleanup() {
   // Mirrors how the cluster was created: QEMU state is root-owned, docker's is not.
   const destroy = ["cluster", "destroy", "--name", name, "--force"];
   const [command, args] =
-    core.getState("sudo") === "true" ? ["sudo", ["-E", talosctl, ...destroy]] : [talosctl, destroy];
+    core.getState("sudo") === "true" ? asRoot(talosctl, destroy) : [talosctl, destroy];
 
   const exitCode = await exec(command, args, { ignoreReturnCode: true });
 
