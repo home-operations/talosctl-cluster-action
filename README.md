@@ -82,6 +82,8 @@ mutation in your workflow, where you can see it. Both providers need `talosctl`
 
 ### qemu
 
+On amd64, `talosctl` 1.15 needs QEMU **7.0 or newer**.
+
 ```yaml
 - name: Install talosctl
   run: curl -sL https://talos.dev/install | sh
@@ -205,6 +207,9 @@ option. `spec.controlplanes.count` is the awkward one: docker never exposes it a
 always runs exactly one, so setting anything else there is rejected rather than
 silently ignored.
 
+On qemu, use a /24 or larger network. `talosctl` 1.15 reserves the 100th to the 149th
+address for extra DHCP records and stops if the network is too small for them.
+
 `spec` is optional: a document with only `metadata.name` boots a qemu cluster on every
 talosctl default.
 
@@ -256,11 +261,18 @@ stays:
 spec:
   config-patches:
     controlplanes:
-      - cluster:
-          etcd:
-            extraArgs:
-              unsafe-no-fsync: "false" # keep the rest of the profile
+      - apiVersion: v1alpha1
+        kind: EtcdMemberConfig
+        extraArgs:
+          unsafe-no-fsync: "false" # keep the rest of the profile
 ```
+
+`EtcdMemberConfig` applies when both `talosctl` and the Talos version you boot are
+**1.15** or newer. Otherwise, patch `cluster.etcd` with the same `extraArgs`. Talos
+rejects a config that has both, so your etcd patches must match the form that `talosctl`
+generates. The profile picks the right form for its own patch. Under docker, `talosctl`
+reads the Talos version from the image tag, so an image pinned by digest counts as
+`talosctl`'s own version.
 
 The kubelet and audit-policy settings are the 1.14 **typed documents**
 (`KubeletConfig`, `KubeAuditPolicyConfig`) rather than v1alpha1 sections, because a
@@ -298,6 +310,10 @@ into an opaque id; it warns and applies the rest of the profile.
 
 `--talos-version` wants a leading `v` and `--kubernetes-version` refuses one. Write
 either the way it appears in the release notes; the action normalises both.
+
+If you boot an older Talos than your `talosctl`, set `spec.kubernetes-version` too.
+`talosctl` defaults to its own newest Kubernetes, and an older node rejects a version it
+does not support: `talosctl` 1.15 picks Kubernetes 1.38, but Talos 1.14 stops at 1.37.
 
 ### Disks
 
@@ -337,10 +353,10 @@ spec:
   config-patches:
     cluster: ["@patches/registry.yaml"]
     controlplanes:
-      - cluster:
-          etcd:
-            extraArgs:
-              unsafe-no-fsync: "true"
+      - apiVersion: v1alpha1
+        kind: EtcdMemberConfig # Talos 1.15+; on 1.14, patch cluster.etcd
+        extraArgs:
+          unsafe-no-fsync: "true"
 ```
 
 Patches may reference `${SCHEMATIC_ID}`, `${TALOS_VERSION}`, `${KUBERNETES_VERSION}`,
@@ -487,7 +503,7 @@ metadata:
   name: e2e-3cp-0w
 spec:
   qemu:
-    talos-version: v1.14.0
+    talos-version: v1.15.0
   controlplanes:
     count: 3
   workers:

@@ -1,7 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { isShim, parseVersionOutput, resolveTalosctl } from "../src/talosctl.js";
+import {
+  dockerConfigVersion,
+  generatesEtcdMember,
+  isShim,
+  parseVersionOutput,
+  resolveTalosctl,
+} from "../src/talosctl.js";
 
 describe("resolveTalosctl", () => {
   it("honours an explicit override without probing anything", async () => {
@@ -50,5 +56,46 @@ describe("parseVersionOutput", () => {
   it("returns nothing when there is no Tag field at all", () => {
     assert.equal(parseVersionOutput(""), undefined);
     assert.equal(parseVersionOutput("Client:\n\tSHA: 04318854\n"), undefined);
+  });
+});
+
+describe("dockerConfigVersion", () => {
+  it("takes the version from the image tag", () => {
+    assert.equal(dockerConfigVersion("ghcr.io/siderolabs/talos:v1.14.0", "v1.15.0"), "v1.14.0");
+    assert.equal(dockerConfigVersion("localhost:5000/talos:v1.15.0", "v1.14.9"), "v1.15.0");
+  });
+
+  it("falls back to talosctl's version, as talosctl does, when the tag is not one", () => {
+    for (const image of [
+      undefined,
+      "ghcr.io/siderolabs/talos",
+      "localhost:5000/talos",
+      "ghcr.io/siderolabs/talos:latest",
+      "ghcr.io/siderolabs/talos:v1.14.0@sha256:0123abcd",
+    ]) {
+      assert.equal(dockerConfigVersion(image, "v1.15.0"), "v1.15.0", String(image));
+    }
+  });
+});
+
+describe("generatesEtcdMember", () => {
+  it("needs both talosctl and the target to be 1.15 or newer", () => {
+    for (const [client, target, expected] of [
+      ["v1.15.0", "v1.15.0", true],
+      ["v1.16.0", "v1.15.0-beta.1", true],
+      ["v1.15.0", "v1.14.9", false],
+      ["v1.14.9", "v1.15.0", false],
+      ["v1.14.9", "v1.14.9", false],
+      ["v1.15.0", "v1.14.custom", false],
+      ["v1.15.0", "1.15", true],
+    ]) {
+      assert.equal(generatesEtcdMember(client, target), expected, `${client} -> ${target}`);
+    }
+  });
+
+  it("treats an unreadable version as the latest", () => {
+    assert.equal(generatesEtcdMember(undefined, undefined), true);
+    assert.equal(generatesEtcdMember("devel", "v1.15.0"), true);
+    assert.equal(generatesEtcdMember(undefined, "v1.14.9"), false);
   });
 });

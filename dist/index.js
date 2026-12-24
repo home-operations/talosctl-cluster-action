@@ -99434,6 +99434,29 @@ function assertSupportedTargetVersion(talosVersion, source = "spec.qemu.talos-ve
   }
 }
 
+// ParseContractFromVersion in contract.go: major.minor only, so v1.14.custom is 1.14.
+const CONTRACT_RE = /^v?\d+\.\d+(?=$|\.)/;
+
+/**
+ * Mirrors create_docker.go: only the text after the image's last ":" counts, so a
+ * digest-pinned image generates configs for talosctl's own version, not the tag's.
+ */
+function dockerConfigVersion(image, clientVersion) {
+  const tag = (image ?? "").split(":").at(-1);
+
+  return CONTRACT_RE.test(tag) ? tag : clientVersion;
+}
+
+/**
+ * Whether talosctl generates EtcdMemberConfig rather than .cluster.etcd. A 1.14 binary
+ * does not know the document even when it targets a 1.15 node.
+ */
+function generatesEtcdMember(clientVersion, configVersion) {
+  return [clientVersion, configVersion].every((version) =>
+    meetsMinimum(CONTRACT_RE.exec(version ?? "")?.[0], "1.15"),
+  );
+}
+
 /**
  * Stricter than talosctl on purpose. Its own preflight only warns when /dev/kvm is
  * missing and carries on under software emulation, which for a Talos cluster means a
@@ -99631,10 +99654,17 @@ const DISCOVERY_DELETE = {
 
 // Trades durability for I/O, which is the right trade for a cluster that is destroyed
 // at the end of the run. Talos only rejects the etcd args it manages for cluster
-// membership, so this one passes through.
-const ETCD_FSYNC = {
-  name: "etcd fsync disabled",
-  patch: { cluster: { etcd: { extraArgs: { "unsafe-no-fsync": "true" } } } },
+// membership, so this one passes through. It also rejects a config that carries both
+// EtcdMemberConfig and .cluster.etcd, whichever of the two talosctl generated.
+const etcdFsync = (etcdMember) => {
+  const extraArgs = { "unsafe-no-fsync": "true" };
+
+  return {
+    name: "etcd fsync disabled",
+    patch: etcdMember
+      ? { apiVersion: "v1alpha1", kind: "EtcdMemberConfig", extraArgs }
+      : { cluster: { etcd: { extraArgs } } },
+  };
 };
 
 // Talos logs every API request at Metadata level to /var/log/audit/kube. Nothing
@@ -99662,14 +99692,14 @@ function profileKernelArgs(profile, provider = DEFAULT_PROVIDER) {
  * it via --install-image), and neither is discovery on the qemu provider (turned
  * off at generation time via --with-cluster-discovery=false).
  */
-function profilePatches(profile, provider = DEFAULT_PROVIDER) {
+function profilePatches(profile, provider = DEFAULT_PROVIDER, { etcdMember = true } = {}) {
   if (profile !== "ephemeral") return emptyPatches();
 
   const cluster = [KUBELET_GC, IMAGE_PULLS, TIME_SYNC];
 
   return {
     cluster: provider === "docker" ? [...cluster, DISCOVERY_DELETE] : cluster,
-    controlplanes: [ETCD_FSYNC, AUDIT_POLICY],
+    controlplanes: [etcdFsync(etcdMember), AUDIT_POLICY],
     workers: [],
   };
 }
@@ -99773,10 +99803,15 @@ async function run() {
 
   const vars = substitutions({ schematicId, cluster, talosVersion, gateway: addresses.gateway });
 
+  const configVersion = isQemu
+    ? talosVersion
+    : dockerConfigVersion(cluster.spec?.docker?.image, clientVersion);
+  const etcdMember = generatesEtcdMember(clientVersion, configVersion);
+
   // Profile first: talosctl applies patches in order with a deep merge, so the
   // caller's patches override the profile key by key and leave the rest standing.
   const patches = concatPatches(
-    resolveProfilePatches(profilePatches(profile, provider), { vars }),
+    resolveProfilePatches(profilePatches(profile, provider, { etcdMember }), { vars }),
     resolvePatches(cluster, { baseDir, vars }),
   );
 

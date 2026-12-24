@@ -107,10 +107,17 @@ const DISCOVERY_DELETE = {
 
 // Trades durability for I/O, which is the right trade for a cluster that is destroyed
 // at the end of the run. Talos only rejects the etcd args it manages for cluster
-// membership, so this one passes through.
-const ETCD_FSYNC = {
-  name: "etcd fsync disabled",
-  patch: { cluster: { etcd: { extraArgs: { "unsafe-no-fsync": "true" } } } },
+// membership, so this one passes through. It also rejects a config that carries both
+// EtcdMemberConfig and .cluster.etcd, whichever of the two talosctl generated.
+const etcdFsync = (etcdMember) => {
+  const extraArgs = { "unsafe-no-fsync": "true" };
+
+  return {
+    name: "etcd fsync disabled",
+    patch: etcdMember
+      ? { apiVersion: "v1alpha1", kind: "EtcdMemberConfig", extraArgs }
+      : { cluster: { etcd: { extraArgs } } },
+  };
 };
 
 // Talos logs every API request at Metadata level to /var/log/audit/kube. Nothing
@@ -138,14 +145,14 @@ export function profileKernelArgs(profile, provider = DEFAULT_PROVIDER) {
  * it via --install-image), and neither is discovery on the qemu provider (turned
  * off at generation time via --with-cluster-discovery=false).
  */
-export function profilePatches(profile, provider = DEFAULT_PROVIDER) {
+export function profilePatches(profile, provider = DEFAULT_PROVIDER, { etcdMember = true } = {}) {
   if (profile !== "ephemeral") return emptyPatches();
 
   const cluster = [KUBELET_GC, IMAGE_PULLS, TIME_SYNC];
 
   return {
     cluster: provider === "docker" ? [...cluster, DISCOVERY_DELETE] : cluster,
-    controlplanes: [ETCD_FSYNC, AUDIT_POLICY],
+    controlplanes: [etcdFsync(etcdMember), AUDIT_POLICY],
     workers: [],
   };
 }
