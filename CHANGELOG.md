@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.5](https://github.com/home-operations/talosctl-cluster-action/compare/v0.2.4...v0.2.5) (2027-01-02)
+
+
+### Miscellaneous Chores
+
+* **github-action:** update action jdx/mise-action (v5.6.2 → v5.7.0) ([#239](https://github.com/home-operations/talosctl-cluster-action/issues/239)) ([9ebd5d0](https://github.com/home-operations/talosctl-cluster-action/commit/9ebd5d06c8d3d61bd6f6187d6a1de76befe25647))
+* **github-action:** update action jdx/mise-action (v5.7.0 → v5.7.1) ([#241](https://github.com/home-operations/talosctl-cluster-action/issues/241)) ([a704cbe](https://github.com/home-operations/talosctl-cluster-action/commit/a704cbe54571324b568f37756b1000262c7e3b3c))
+* **github-action:** update action jdx/mise-action (v5.7.1 → v5.8.0) ([#244](https://github.com/home-operations/talosctl-cluster-action/issues/244)) ([258bdbb](https://github.com/home-operations/talosctl-cluster-action/commit/258bdbb2eefb054bbf8248168ac174981a660f5a))
+* **github-action:** update action zizmorcore/zizmor-action (v0.9.2 → v0.10.0) ([#245](https://github.com/home-operations/talosctl-cluster-action/issues/245)) ([ef7309b](https://github.com/home-operations/talosctl-cluster-action/commit/ef7309b5d860b16f9cc42373bf0a65a5740d5713))
+* **mise:** update tool github:oxc-project/oxc (0.83.0 → 0.84.0) ([#237](https://github.com/home-operations/talosctl-cluster-action/issues/237)) ([21ec801](https://github.com/home-operations/talosctl-cluster-action/commit/21ec8015111e8ed6c218f2f86a32237609d26692))
+* **mise:** update tool github:oxc-project/oxc (0.84.0 → 0.85.0) ([#243](https://github.com/home-operations/talosctl-cluster-action/issues/243)) ([04e0362](https://github.com/home-operations/talosctl-cluster-action/commit/04e03626ff09376312525f9cc1c465db989a725c))
+* **mise:** update tool zizmor (1.33.1 → 1.34.0) ([#246](https://github.com/home-operations/talosctl-cluster-action/issues/246)) ([54d9679](https://github.com/home-operations/talosctl-cluster-action/commit/54d9679ec2c9f3c6fe777e1ddadff5de24cfd3ee))
+* **npm:** update dependency ajv (8.20.0 → 8.21.0) ([#240](https://github.com/home-operations/talosctl-cluster-action/issues/240)) ([e48d520](https://github.com/home-operations/talosctl-cluster-action/commit/e48d52049b90d855df8b22064c740a15edb21081))
+* **npm:** update dependency oxlint (1.99.0 → 1.100.0) ([#242](https://github.com/home-operations/talosctl-cluster-action/issues/242)) ([f9ceb48](https://github.com/home-operations/talosctl-cluster-action/commit/f9ceb481e07933bb30d6d584e9aaace833d91082))
+
 ## [0.2.4](https://github.com/home-operations/talosctl-cluster-action/compare/v0.2.3...v0.2.4) (2026-12-24)
 
 
